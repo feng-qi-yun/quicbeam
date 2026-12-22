@@ -22,6 +22,14 @@
 
 ## 快速上手
 
+### 0. 零命令行图形界面（推荐日常使用）
+
+从 [Releases](../../releases) 下载对应平台单文件可执行程序，**直接双击 `quicbeam.exe`（Windows）或无参数运行 `./quicbeam`**，即会自动监听本地回环端口并唤起浏览器进入控制台：
+
+1. **首次启动**：选择 **服务端（被控端 / 台式机）** 或 **客户端（主控端 / 笔记本）**，界面提供预设选择（默认 **Moonlight / Sunshine + SSH**）与「使用默认配置直接启动」按钮；服务端自动生成自签 TLS 1.3 证书、指纹与配对码（`qb1://...`），客户端粘贴配对码即可一键连接。
+2. **二次启动**：自动读取已保存的配置，跳过配对向导直接拉起隧道并进入 **实时折线图监控仪表盘**（吞吐、RTT/抖动、丢包率/分片、CWND/TCP 活跃流、实时日志）。
+3. **无头 / 远端模式**：`./quicbeam ui -listen 127.0.0.1:18443 -no-open`，原有全部 CLI 子命令（`server` / `client` / `probe` / `stun` / `keygen`）保持完全兼容，便于脚本或 Agent 调用。
+
 ### 1. 构建
 
 要求 Go 1.24+：
@@ -35,7 +43,7 @@ make build-android      # Android (Termux) arm64 -> bin/quicbeam-android-arm64
 make test               # 全量单元测试（含 -race 竞争检测）
 ```
 
-### 2. 生成自签证书、指纹与随机 PSK
+### 2. CLI 手动模式：生成自签证书、指纹与随机 PSK
 
 ```bash
 ./bin/quicbeam keygen -out-dir ./certs -sni www.cloudflare.com

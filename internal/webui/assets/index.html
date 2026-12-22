@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>QuicBeam 控制台</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div id="toast" class="toast hidden"></div>
+
+  <!-- Top Navigation -->
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <span class="brand-name">QuicBeam</span>
+      <span id="app-version" class="badge badge-muted">v0.1.0</span>
+    </div>
+    <div id="topbar-actions" class="topbar-actions hidden">
+      <button id="btn-show-pairing" class="btn btn-secondary hidden">查看配对码</button>
+      <button id="btn-toggle-tunnel" class="btn btn-primary">启动</button>
+      <button id="btn-restart-tunnel" class="btn btn-secondary">重启</button>
+      <button id="btn-reset-setup" class="btn btn-ghost">重新配对</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- ==================== VIEW 1: SETUP & PAIRING WIZARD ==================== -->
+    <section id="view-setup" class="view hidden">
+      <div class="hero">
+        <h1>选择运行模式并完成配对</h1>
+        <p class="subtitle">首次启动只需配置一次，下次双击启动将自动跳过此页面并直接连接。</p>
+      </div>
+
+      <!-- Role Selection Cards -->
+      <div class="role-grid">
+        <button id="card-role-server" class="role-card active" type="button">
+          <div class="role-icon">🖥️</div>
+          <div class="role-title">服务端 (Server / 被控端)</div>
+          <div class="role-desc">运行在家里台式机（Sunshine / SSH 所在机器），自动生成证书与配对码。</div>
+        </button>
+        <button id="card-role-client" class="role-card" type="button">
+          <div class="role-icon">💻</div>
+          <div class="role-title">客户端 (Client / 主控端)</div>
+          <div class="role-desc">运行在笔记本或远端设备，粘贴服务端配对码即可一键直连串流。</div>
+        </button>
+      </div>
+
+      <!-- Server Setup Panel -->
+      <div id="panel-server" class="card setup-panel">
+        <div class="panel-header">
+          <div>
+            <h2>服务端配置</h2>
+            <p class="muted">默认监听 UDP 443（HTTP/3 TLS 1.3），自动生成自签证书、SHA-256 指纹与随机 PSK。</p>
+          </div>
+          <button id="btn-server-quick" class="btn btn-primary btn-lg" type="button">使用默认配置直接启动</button>
+        </div>
+
+        <div class="form-section">
+          <label class="section-label">选择转发预设（写入配对码，供客户端自动启用）</label>
+          <div id="server-presets" class="preset-grid"></div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group flex-1">
+            <label for="srv-public-addr">服务端公网地址（写入配对码，如 <code>1.2.3.4:443</code> 或域名）</label>
+            <div class="input-with-btn">
+              <input id="srv-public-addr" type="text" placeholder="留空可在客户端手动填写，或点击右侧自动探测" />
+              <button id="btn-stun" class="btn btn-secondary" type="button">STUN 探测公网 IP</button>
+            </div>
+            <div id="stun-result" class="hint"></div>
+          </div>
+        </div>
+
+        <details class="advanced-box">
+          <summary>高级选项（监听端口 / 伪装域名 / 转发规则明细 / 加密信令）</summary>
+          <div class="advanced-body">
+            <div class="form-row two-col">
+              <div class="form-group">
+                <label for="srv-listen-addr">监听地址</label>
+                <input id="srv-listen-addr" type="text" value=":443" />
+              </div>
+              <div class="form-group">
+                <label for="srv-sni">TLS 伪装域名 (SNI)</label>
+                <input id="srv-sni" type="text" value="www.cloudflare.com" />
+              </div>
+            </div>
+
+            <div class="form-row two-col">
+              <div class="form-group">
+                <label for="srv-signal-url">信令服务 URL（可选，如 Cloudflare Worker）</label>
+                <input id="srv-signal-url" type="text" placeholder="https://signal.example.workers.dev" />
+              </div>
+              <div class="form-group">
+                <label for="srv-signal-room">信令房间名（填 URL 时必填）</label>
+                <input id="srv-signal-room" type="text" placeholder="home-desktop" />
+              </div>
+            </div>
+
+            <div class="form-row two-col">
+              <div class="form-group">
+                <label for="srv-signal-token">信令 Token（可选）</label>
+                <input id="srv-signal-token" type="text" placeholder="Bearer Token" />
+              </div>
+              <div class="form-group checkbox-group">
+                <label><input id="srv-hole-punch" type="checkbox" /> 启用同 Socket NAT 打洞</label>
+                <label><input id="srv-prefer-ipv6" type="checkbox" /> 优先使用 IPv6</label>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <div class="rules-header">
+                <label>转发规则明细（客户端侧生效）</label>
+                <button id="btn-srv-add-rule" class="btn btn-ghost btn-sm" type="button">+ 添加规则</button>
+              </div>
+              <div id="srv-rules-editor" class="rules-editor"></div>
+            </div>
+          </div>
+        </details>
+
+        <div id="srv-progress" class="progress-wrap hidden">
+          <div class="progress-track"><div id="srv-progress-bar" class="progress-fill"></div></div>
+          <div id="srv-progress-text" class="hint"></div>
+        </div>
+
+        <div class="panel-footer">
+          <button id="btn-server-submit" class="btn btn-primary" type="button">生成配对码并启动服务端</button>
+        </div>
+      </div>
+
+      <!-- Client Setup Panel -->
+      <div id="panel-client" class="card setup-panel hidden">
+        <div class="panel-header">
+          <div>
+            <h2>客户端配对</h2>
+            <p class="muted">将服务端生成的配对码粘贴到下方，自动完成证书钉扎、PSK 鉴权与端口映射。</p>
+          </div>
+          <button id="btn-client-quick" class="btn btn-primary btn-lg" type="button">使用默认配置直接连接</button>
+        </div>
+
+        <div class="form-group">
+          <label for="cli-pairing-code">服务端配对码 (<code>qb1://...</code>)</label>
+          <textarea id="cli-pairing-code" rows="3" placeholder="在此粘贴服务端复制的 qb1://... 配对码"></textarea>
+          <div id="cli-decode-status" class="hint"></div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group flex-1">
+            <label for="cli-remote-addr">服务端地址（若配对码中已包含则自动填入）</label>
+            <input id="cli-remote-addr" type="text" placeholder="例如 1.2.3.4:443 或 [240e::1]:443" />
+          </div>
+        </div>
+
+        <div class="form-section">
+          <label class="section-label">选择本地转发预设（默认继承配对码中的选择）</label>
+          <div id="client-presets" class="preset-grid"></div>
+        </div>
+
+        <details class="advanced-box">
+          <summary>查看或编辑本地转发规则</summary>
+          <div class="advanced-body">
+            <div class="rules-header">
+              <label>本地监听 → 远端目标</label>
+              <button id="btn-cli-add-rule" class="btn btn-ghost btn-sm" type="button">+ 添加规则</button>
+            </div>
+            <div id="cli-rules-editor" class="rules-editor"></div>
+          </div>
+        </details>
+
+        <div id="cli-progress" class="progress-wrap hidden">
+          <div class="progress-track"><div id="cli-progress-bar" class="progress-fill"></div></div>
+          <div id="cli-progress-text" class="hint"></div>
+        </div>
+
+        <div class="panel-footer">
+          <button id="btn-client-submit" class="btn btn-primary" type="button">保存配置并连接</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 2: LIVE DASHBOARD ==================== -->
+    <section id="view-dashboard" class="view hidden">
+      <!-- Status Banner -->
+      <div class="card status-bar">
+        <div class="status-left">
+          <span id="dash-role" class="badge badge-role">CLIENT</span>
+          <span id="dash-state-dot" class="status-dot dot-gray"></span>
+          <span id="dash-state-text" class="status-text">已停止</span>
+          <span id="dash-peer" class="muted mono"></span>
+        </div>
+        <div class="status-right">
+          <span id="dash-uptime" class="meta-chip">运行时间: --</span>
+          <span id="dash-mtu" class="meta-chip">MaxDatagram: --</span>
+        </div>
+      </div>
+
+      <div id="dash-error" class="alert alert-error hidden"></div>
+
+      <!-- KPI Cards -->
+      <div class="kpi-grid">
+        <div class="card kpi-card">
+          <div class="kpi-label">实时吞吐 (上行 / 下行)</div>
+          <div class="kpi-value"><span id="kpi-tx">0.00</span> / <span id="kpi-rx">0.00</span> <small>Mbps</small></div>
+          <div class="kpi-sub">UDP Datagram: <span id="kpi-udp">0.00 / 0.00</span> Mbps</div>
+        </div>
+        <div class="card kpi-card">
+          <div class="kpi-label">延迟 RTT / 抖动</div>
+          <div class="kpi-value"><span id="kpi-rtt">--</span> <small>ms</small></div>
+          <div class="kpi-sub">平滑: <span id="kpi-srtt">--</span> ms · 抖动: <span id="kpi-jitter">--</span> ms</div>
+        </div>
+        <div class="card kpi-card">
+          <div class="kpi-label">QUIC 丢包率 / 分片</div>
+          <div class="kpi-value"><span id="kpi-loss">0.00</span> <small>%</small></div>
+          <div class="kpi-sub">超长包分片: <span id="kpi-frags">0.0</span> /s</div>
+        </div>
+        <div class="card kpi-card">
+          <div class="kpi-label">拥塞窗口 / TCP 活跃流</div>
+          <div class="kpi-value"><span id="kpi-cwnd">0</span> <small>KB</small></div>
+          <div class="kpi-sub">活跃 TCP: <span id="kpi-tcp-active">0</span> · 累计: <span id="kpi-tcp-total">0</span></div>
+        </div>
+      </div>
+
+      <!-- 4 Real-Time Line Charts -->
+      <div class="charts-grid">
+        <div class="card chart-card">
+          <div class="chart-header">
+            <h3>实时吞吐速率 (Mbps)</h3>
+            <div class="legend">
+              <span><i class="swatch" style="background:#38bdf8"></i>发送 TX</span>
+              <span><i class="swatch" style="background:#34d399"></i>接收 RX</span>
+            </div>
+          </div>
+          <canvas id="chart-throughput" class="chart-canvas"></canvas>
+        </div>
+
+        <div class="card chart-card">
+          <div class="chart-header">
+            <h3>延迟与抖动 (ms)</h3>
+            <div class="legend">
+              <span><i class="swatch" style="background:#a78bfa"></i>实时 RTT</span>
+              <span><i class="swatch" style="background:#fbbf24"></i>抖动 Jitter</span>
+            </div>
+          </div>
+          <canvas id="chart-rtt" class="chart-canvas"></canvas>
+        </div>
+
+        <div class="card chart-card">
+          <div class="chart-header">
+            <h3>丢包率 (%) 与分片 (/s)</h3>
+            <div class="legend">
+              <span><i class="swatch" style="background:#f87171"></i>丢包率 %</span>
+              <span><i class="swatch" style="background:#fb923c"></i>UDP 分片/s</span>
+            </div>
+          </div>
+          <canvas id="chart-loss" class="chart-canvas"></canvas>
+        </div>
+
+        <div class="card chart-card">
+          <div class="chart-header">
+            <h3>拥塞窗口 CWND (KB) &amp; TCP 流</h3>
+            <div class="legend">
+              <span><i class="swatch" style="background:#2dd4bf"></i>CWND (KB)</span>
+              <span><i class="swatch" style="background:#60a5fa"></i>活跃 TCP</span>
+            </div>
+          </div>
+          <canvas id="chart-cwnd" class="chart-canvas"></canvas>
+        </div>
+      </div>
+
+      <!-- Bottom Tabs: Forwards & Live Logs -->
+      <div class="card bottom-card">
+        <div class="tabs">
+          <button class="tab active" data-tab="forwards" type="button">端口转发与快捷提示</button>
+          <button class="tab" data-tab="logs" type="button">实时运行日志</button>
+        </div>
+
+        <div id="tab-forwards" class="tab-panel">
+          <div id="quick-connect-tips" class="tips-bar"></div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>名称</th>
+                  <th>协议</th>
+                  <th>本地监听</th>
+                  <th>远端目标</th>
+                </tr>
+              </thead>
+              <tbody id="forwards-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="tab-logs" class="tab-panel hidden">
+          <div id="log-list" class="log-list"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Pairing Code Modal (Server) -->
+  <div id="modal-pairing" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-content card">
+      <div class="modal-header">
+        <h3>服务端配对码</h3>
+        <button id="btn-close-modal" class="btn btn-ghost btn-sm" type="button">关闭</button>
+      </div>
+      <p class="muted">将下方配对码复制到客户端（笔记本）的配对框即可一键连接，包含证书 SHA-256 指纹与 PSK。</p>
+      <textarea id="modal-pairing-text" rows="4" readonly></textarea>
+      <div class="modal-footer">
+        <button id="btn-copy-pairing" class="btn btn-primary" type="button">一键复制配对码</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Permission Denied Modal (Linux <1024 port) -->
+  <div id="modal-perm-denied" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-content card modal-warn">
+      <div class="modal-header">
+        <h3>⚠️ 无权限监听特权端口（Permission Denied）</h3>
+        <button id="btn-close-perm-modal" class="btn btn-ghost btn-sm" type="button">关闭</button>
+      </div>
+      <p id="perm-error-detail" class="muted mono"></p>
+      <div class="perm-options">
+        <div class="perm-option">
+          <div class="perm-option-title">方案一：继续使用 443 端口（公网家宽推荐，防运营商限速）</div>
+          <p class="muted">Linux 普通用户绑定 &lt;1024 端口需一次性授最小权限，之后直接运行即可满速跑 443（Windows 服务端无需此步骤）：</p>
+          <div class="input-with-btn">
+            <input id="perm-setcap-cmd" type="text" readonly />
+            <button id="btn-copy-setcap" class="btn btn-secondary" type="button">复制命令</button>
+          </div>
+        </div>
+        <div class="perm-option">
+          <div class="perm-option-title">方案二：改用非特权端口 :8443（本机 / 局域网测试最快）</div>
+          <p class="muted">无需任何权限，自动切换监听端口并同步更新配对码（公网线路可能触发非标端口限速）。</p>
+          <button id="btn-switch-8443" class="btn btn-primary" type="button">一键改用 :8443 并立即启动</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

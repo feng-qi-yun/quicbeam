@@ -16,17 +16,29 @@ import (
 	"github.com/feng-qi-yun/quicbeam/internal/probe"
 	qsignal "github.com/feng-qi-yun/quicbeam/internal/signal"
 	"github.com/feng-qi-yun/quicbeam/internal/transport"
+	"github.com/feng-qi-yun/quicbeam/internal/webui"
 )
 
-const version = "0.1.0"
+// version can be overridden at build time via -ldflags "-X main.version=vX.Y.Z".
+var version = "0.2.0"
 
 func main() {
 	if len(os.Args) < 2 {
-		printUsage()
-		os.Exit(1)
+		// Zero-argument invocation (e.g. double-clicking quicbeam.exe on Windows)
+		// launches the embedded Web UI and opens the default browser.
+		if err := runUICmd(nil); err != nil {
+			slog.Error("ui failed", "err", err)
+			os.Exit(1)
+		}
+		return
 	}
 
 	switch os.Args[1] {
+	case "ui":
+		if err := runUICmd(os.Args[2:]); err != nil {
+			slog.Error("ui failed", "err", err)
+			os.Exit(1)
+		}
 	case "server":
 		if err := runTunnelCmd(config.RoleServer, os.Args[2:]); err != nil {
 			slog.Error("server failed", "err", err)
@@ -54,11 +66,60 @@ func main() {
 		}
 	case "version", "-v", "--version":
 		fmt.Printf("quicbeam %s\n", version)
+	case "help", "-h", "--help":
+		printUsage()
 	default:
 		fmt.Fprintf(os.Stderr, "unknown subcommand: %s\n\n", os.Args[1])
 		printUsage()
 		os.Exit(1)
 	}
+}
+
+func runUICmd(args []string) error {
+	fs := flag.NewFlagSet("ui", flag.ExitOnError)
+	listenAddr := fs.String("listen", "127.0.0.1:18443", "loopback HTTP address for the Web UI")
+	dataDir := fs.String("data-dir", "", "directory for saved config and certs (defaults to OS user config dir)")
+	noOpen := fs.Bool("no-open", false, "do not automatically open the browser")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	ctrl, err := webui.NewController(ctx, *dataDir, version)
+	if err != nil {
+		return err
+	}
+	defer ctrl.Close()
+
+	slog.SetDefault(slog.New(webui.NewTeeHandler(slog.NewTextHandler(os.Stderr, nil), ctrl.LogBuffer())))
+
+	srv, err := webui.NewServer(ctrl, *listenAddr)
+	if err != nil {
+		return err
+	}
+
+	if ctrl.HasConfig() {
+		if err := ctrl.InitAutoStart(); err != nil {
+			slog.Warn("auto-start saved tunnel failed", "err", err)
+		}
+	}
+
+	launchURL := srv.LaunchURL()
+	fmt.Printf("QuicBeam Web UI listening at %s\n", srv.Addr())
+	fmt.Printf("Open in browser: %s\n", launchURL)
+
+	if !*noOpen {
+		go func() {
+			time.Sleep(150 * time.Millisecond)
+			if err := webui.OpenBrowser(launchURL); err != nil {
+				slog.Warn("failed to open browser automatically; open the URL above manually", "err", err)
+			}
+		}()
+	}
+
+	return srv.Serve(ctx)
 }
 
 func runTunnelCmd(role string, args []string) error {
@@ -223,13 +284,16 @@ func printUsage() {
 	fmt.Println(`quicbeam - Anti-DPI QUIC (UDP 443 / RFC 9221 Datagram) P2P tunnel for low-latency streaming
 
 Usage:
+  quicbeam                   Launch embedded Web UI and open browser (default)
   quicbeam <command> [flags]
 
 Commands:
+  ui        Launch embedded Web UI (-listen 127.0.0.1:18443 -data-dir <dir> -no-open)
   server    Run tunnel server (listen UDP 443 + optional STUN/signal/hole-punch)
   client    Run tunnel client (dial peer + optional signal/hole-punch/port-hopping)
   probe     Benchmark sustained UDP 443 QUIC Datagram / Stream throughput
   stun      Discover public IPv4 (STUN) and global IPv6 addresses
   keygen    Generate self-signed TLS 1.3 cert/key, SHA-256 pin, and random PSK
-  version   Print version information`)
+  version   Print version information
+  help      Show this help message`)
 }

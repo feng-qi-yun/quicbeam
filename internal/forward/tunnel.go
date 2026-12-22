@@ -61,6 +61,7 @@ type Session struct {
 	conn           *quic.Conn
 	ctx            context.Context
 	cancel         context.CancelFunc
+	connectedAt    time.Time
 	egress         map[uint8]*udpEgress
 	ingress        map[uint8]*udpIngress
 	allowedTargets []string
@@ -227,6 +228,7 @@ func (m *Manager) AttachSession(conn *quic.Conn, peerUDPChannels []UDPChannelSpe
 		conn:           conn,
 		ctx:            sCtx,
 		cancel:         sCancel,
+		connectedAt:    time.Now(),
 		egress:         make(map[uint8]*udpEgress, len(peerUDPChannels)),
 		ingress:        m.udpIngress,
 		allowedTargets: allowed,

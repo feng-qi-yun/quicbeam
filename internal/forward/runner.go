@@ -21,6 +21,13 @@ import (
 // signaling (with bidirectional NAT hole punching), authenticates incoming
 // peer connections via PSK, and serves until ctx is canceled.
 func RunServer(ctx context.Context, cfg *config.Config) error {
+	return RunServerWithObserver(ctx, cfg, nil)
+}
+
+// RunServerWithObserver is like RunServer, invoking onManager once the Manager
+// is initialized (and with nil on shutdown) so callers such as the Web UI can
+// sample live telemetry snapshots.
+func RunServerWithObserver(ctx context.Context, cfg *config.Config, onManager func(*Manager)) error {
 	tlsCfg, ephemeral, err := transport.BuildServerTLSConfig(transport.ServerTLSOptions{
 		CertFile:   cfg.CertFile,
 		KeyFile:    cfg.KeyFile,
@@ -42,6 +49,10 @@ func RunServer(ctx context.Context, cfg *config.Config) error {
 		return err
 	}
 	mgr.SetAllowedTargets(cfg.AllowedTargets)
+	if onManager != nil {
+		onManager(mgr)
+		defer onManager(nil)
+	}
 	defer mgr.Close()
 
 	hasSignal := cfg.Signal != nil && cfg.Signal.URL != ""
@@ -117,11 +128,22 @@ func ServeListener(ctx context.Context, ln *quic.Listener, psk string, mgr *Mana
 // performs shared-socket UDP NAT hole punching, dials over QUIC with optional
 // Make-Before-Break Port Hopping, and reconnects with exponential backoff.
 func RunClient(ctx context.Context, cfg *config.Config) error {
+	return RunClientWithObserver(ctx, cfg, nil)
+}
+
+// RunClientWithObserver is like RunClient, invoking onManager once the Manager
+// is initialized (and with nil on shutdown) so callers such as the Web UI can
+// sample live telemetry snapshots.
+func RunClientWithObserver(ctx context.Context, cfg *config.Config, onManager func(*Manager)) error {
 	mgr, err := NewManager(ctx, config.RoleClient, cfg.Forwards)
 	if err != nil {
 		return err
 	}
 	mgr.SetAllowedTargets(cfg.AllowedTargets)
+	if onManager != nil {
+		onManager(mgr)
+		defer onManager(nil)
+	}
 	defer mgr.Close()
 
 	tlsCfg := transport.BuildClientTLSConfig(transport.ClientTLSOptions{
