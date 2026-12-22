@@ -8,7 +8,7 @@
 1. **协议指纹动态黑洞**：运营商省网 DPI 识别标准 WireGuard 握手包（固定 148/92 字节与明文头）后，无论怎么更换高位端口，都会将对应 UDP 端口逐个拉黑（`udp=false`），迫使连接回退至高延迟海外中继。
 2. **非标端口上行限速（反 PCDN QoS）**：实测标准 **`443` 端口（TCP/UDP）** 持续上行可达 **80~93 Mbps**，而非标端口（如 `8080`、WireGuard UDP）被硬性压死在 **~1.9 Mbps**。
 
-**QuicBeam** 的定位极其聚焦——**以最轻量的方式替代 Tailscale 在 Moonlight / Sunshine 与 SSH 中的作用**：
+**QuicBeam** 的定位——**以最轻量的方式替代 Tailscale 在 Moonlight / Sunshine 与 SSH 中的作用**：
 - **标准 `443` 端口 + 真 TLS 1.3 / QUIC (ALPN `h3`) 外壳**：天然融入主流 HTTP/3 流量特征，支持 **TLS 证书 SHA-256 指纹钉扎（`cert_sha256`）** 与 **PSK 双向鉴权**。
 - **双通道严格分离（零队头阻塞）**：
   - Moonlight 音视频/控制 UDP 流 → **QUIC Unreliable Datagram (RFC 9221)**，内置超长包（如 1408B LAN 视频帧）无阻塞不可靠分片重组。
@@ -22,7 +22,7 @@
 
 ## 快速上手
 
-### 0. 零命令行图形界面（推荐日常使用）
+### 0. 图形化界面
 
 从 [Releases](../../releases) 下载对应平台单文件可执行程序，**直接双击 `quicbeam.exe`（Windows）或无参数运行 `./quicbeam`**，即会自动监听本地回环端口并唤起浏览器进入控制台：
 
@@ -30,7 +30,7 @@
 2. **二次启动**：自动读取已保存的配置，跳过配对向导直接拉起隧道并进入 **实时折线图监控仪表盘**（吞吐、RTT/抖动、丢包率/分片、CWND/TCP 活跃流、实时日志）。
 3. **CLI / 远端模式**：支持 `./quicbeam --cli`（交互式向导或参数直配，如 `--cli --role server --port 8443`）与 `./quicbeam ui --ui-port 18443 --no-open`，原有全部子命令（`server` / `client` / `probe` / `stun` / `keygen`）保持完全兼容，便于脚本或 Agent 调用。
 
-### 1. 构建
+### 1. 从源码编译
 
 要求 Go 1.24+：
 
@@ -106,12 +106,6 @@ quicbeam/
 ```
 
 ---
-
-## 路线图（Roadmap）
-
-- [x] **Phase 0（链路验证）**：实现 `quicbeam probe`，实测 `UDP 443` QUIC Stream 15s 稳跑 **93.4 Mbps**、RFC 9221 Datagram 60 Mbps 15s **0.00% 丢包**（握手 ~12ms）。
-- [x] **Phase 1（MVP 对称直连隧道）**：实现 `server` / `client` 点对点隧道，支持 TCP Stream（SSH / Sunshine 控制）与 RFC 9221 UDP Datagram（Moonlight 音视频/输入 + 超长包不可靠分片），已实机跑通 Moonlight 串流与 SSH。
-- [x] **Phase 2（自动穿透、打洞与跳端口）**：实现纯 Go STUN + IPv6 探测、AES-256-GCM 加密信令、RFC 7983 同 Socket 双端 Cone NAT 打洞、QUIC Make-Before-Break Port Hopping、TLS `cert_sha256` 指纹钉扎、`keygen` 与出口目标白名单。
 
 ## License
 

@@ -23,6 +23,7 @@ func runRootFlags(args []string) error {
 	listenAddr := fs.String("listen", "", "explicit loopback HTTP address for Web UI (overrides --ui-port)")
 	dataDir := fs.String("data-dir", "", "directory for saved config and certs (defaults to OS user config dir)")
 	noOpen := fs.Bool("no-open", false, "do not automatically open the browser in Web UI mode")
+	logLevel := fs.String("log-level", "info", "log verbosity level: debug, info, warn, error")
 
 	// Direct CLI flags (used with --cli)
 	role := fs.String("role", "", "direct CLI mode role: server or client")
@@ -43,11 +44,15 @@ func runRootFlags(args []string) error {
 	if *uiPort <= 0 || *uiPort > 65535 {
 		return fmt.Errorf("invalid --ui-port %d (must be 1..65535)", *uiPort)
 	}
+	if _, err := webui.ParseLogLevel(*logLevel); err != nil {
+		return err
+	}
 
 	if *cliMode {
 		return runCLIMode(cliOptions{
 			dataDir:    *dataDir,
 			port:       *port,
+			logLevel:   *logLevel,
 			role:       strings.ToLower(strings.TrimSpace(*role)),
 			pairCode:   strings.TrimSpace(*pairCode),
 			publicAddr: strings.TrimSpace(*publicAddr),
@@ -66,12 +71,13 @@ func runRootFlags(args []string) error {
 	if *port > 0 {
 		defaultTunnelListen = fmt.Sprintf(":%d", *port)
 	}
-	return startWebUI(uiListen, *dataDir, defaultTunnelListen, *noOpen)
+	return startWebUI(uiListen, *dataDir, defaultTunnelListen, *logLevel, *noOpen)
 }
 
 type cliOptions struct {
 	dataDir    string
 	port       int
+	logLevel   string
 	role       string
 	pairCode   string
 	publicAddr string
@@ -91,12 +97,33 @@ func runCLIMode(opts cliOptions) error {
 	}
 	defer ctrl.Close()
 
+	if _, err := ctrl.SetLogLevel(opts.logLevel); err != nil {
+		return err
+	}
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: ctrl.LogLevelVar()})))
+
 	if opts.port > 0 {
 		ctrl.SetDefaultListenAddr(fmt.Sprintf(":%d", opts.port))
 	}
 
 	switch {
 	case opts.role == config.RoleServer:
+		existing := ctrl.State()
+		if ctrl.HasConfig() && !opts.reset && existing.Config != nil && existing.Config.Role == config.RoleServer {
+			if opts.port > 0 && existing.Config.ListenAddr != fmt.Sprintf(":%d", opts.port) {
+				st, err := ctrl.SwitchServerListenAddr(fmt.Sprintf(":%d", opts.port))
+				if err != nil {
+					return err
+				}
+				printCLIServerSummary(st)
+			} else {
+				if err := ctrl.InitAutoStart(); err != nil {
+					return err
+				}
+				printCLIServerSummary(ctrl.State())
+			}
+			break
+		}
 		listenAddr := ":443"
 		if opts.port > 0 {
 			listenAddr = fmt.Sprintf(":%d", opts.port)

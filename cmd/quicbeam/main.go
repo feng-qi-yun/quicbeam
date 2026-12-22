@@ -21,7 +21,7 @@ import (
 )
 
 // version can be overridden at build time via -ldflags "-X main.version=vX.Y.Z".
-var version = "0.2.0"
+var version = "0.2.1"
 
 func main() {
 	if len(os.Args) < 2 {
@@ -89,6 +89,7 @@ func runUICmd(args []string) error {
 	uiPort := fs.Int("ui-port", 18443, "local HTTP port for the Web UI")
 	port := fs.Int("port", 0, "default QUIC tunnel listen port for server mode (e.g. 443 or 8443)")
 	dataDir := fs.String("data-dir", "", "directory for saved config and certs (defaults to OS user config dir)")
+	logLevel := fs.String("log-level", "info", "log verbosity level: debug, info, warn, error")
 	noOpen := fs.Bool("no-open", false, "do not automatically open the browser")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -102,12 +103,14 @@ func runUICmd(args []string) error {
 	if *port > 0 {
 		defaultTunnelListen = fmt.Sprintf(":%d", *port)
 	}
-	return startWebUI(uiListen, *dataDir, defaultTunnelListen, *noOpen)
+	return startWebUI(uiListen, *dataDir, defaultTunnelListen, *logLevel, *noOpen)
 }
 
-func startWebUI(listenAddr, dataDir, defaultTunnelListen string, noOpen bool) error {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+func startWebUI(listenAddr, dataDir, defaultTunnelListen, logLevel string, noOpen bool) error {
+	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	ctx, cancel := context.WithCancel(sigCtx)
+	defer cancel()
 
 	ctrl, err := webui.NewController(ctx, dataDir, version)
 	if err != nil {
@@ -118,8 +121,13 @@ func startWebUI(listenAddr, dataDir, defaultTunnelListen string, noOpen bool) er
 	if defaultTunnelListen != "" {
 		ctrl.SetDefaultListenAddr(defaultTunnelListen)
 	}
+	if _, err := ctrl.SetLogLevel(logLevel); err != nil {
+		return err
+	}
 
-	slog.SetDefault(slog.New(webui.NewTeeHandler(slog.NewTextHandler(os.Stderr, nil), ctrl.LogBuffer())))
+	lvlVar := ctrl.LogLevelVar()
+	textHandler := slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: lvlVar})
+	slog.SetDefault(slog.New(webui.NewTeeHandler(textHandler, ctrl.LogBuffer(), lvlVar)))
 
 	srv, err := webui.NewServer(ctrl, listenAddr)
 	if err != nil {
@@ -149,12 +157,13 @@ func startWebUI(listenAddr, dataDir, defaultTunnelListen string, noOpen bool) er
 		}()
 	}
 
-	return srv.Serve(ctx)
+	return webui.RunWithTray(ctx, cancel, ctrl, srv, !noOpen)
 }
 
 func runTunnelCmd(role string, args []string) error {
 	fs := flag.NewFlagSet(role, flag.ExitOnError)
 	cfgPath := fs.String("config", "", "path to JSON config file")
+	logLevel := fs.String("log-level", "info", "log verbosity level: debug, info, warn, error")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -162,6 +171,11 @@ func runTunnelCmd(role string, args []string) error {
 		fs.Usage()
 		return fmt.Errorf("-config is required")
 	}
+	lvl, err := webui.ParseLogLevel(*logLevel)
+	if err != nil {
+		return err
+	}
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: lvl})))
 
 	cfg, err := config.Load(*cfgPath)
 	if err != nil {
@@ -323,6 +337,7 @@ Root Flags:
   --port <N>                 QUIC tunnel listen port (e.g. 443 or 8443)
   --ui-port <N>              Web UI loopback HTTP port (default 18443)
   --data-dir <dir>           Directory for saved config and certs
+  --log-level <lvl>          Log level: debug, info, warn, error (default info)
   --no-open                  Do not automatically open browser in Web UI mode
   --role <server|client>     Direct non-interactive role (with --cli)
   --pair <qb1://...>         Pairing code for direct --cli --role client

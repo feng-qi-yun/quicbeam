@@ -81,6 +81,7 @@ func NewServer(ctrl *Controller, listenAddr string) (*Server, error) {
 	mux.HandleFunc("/api/tunnel/stop", s.withAuth(s.handleTunnelStop))
 	mux.HandleFunc("/api/tunnel/restart", s.withAuth(s.handleTunnelRestart))
 	mux.HandleFunc("/api/server/listen", s.withAuth(s.handleServerListen))
+	mux.HandleFunc("/api/log-level", s.withAuth(s.handleLogLevel))
 	mux.HandleFunc("/api/reset", s.withAuth(s.handleReset))
 
 	subFS, err := fs.Sub(embeddedAssets, "assets")
@@ -395,6 +396,25 @@ func (s *Server) handleServerListen(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, st)
+}
+
+func (s *Server) handleLogLevel(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	var req struct {
+		Level string `json:"level"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid json body")
+		return
+	}
+	if _, err := s.ctrl.SetLogLevel(req.Level); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, s.ctrl.State())
 }
 
 func (s *Server) handleReset(w http.ResponseWriter, r *http.Request) {

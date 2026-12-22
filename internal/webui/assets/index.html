@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>QuicBeam 控制台</title>
+  <link rel="icon" type="image/svg+xml" href="/quicbeam.svg" />
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
@@ -12,9 +13,9 @@
   <!-- Top Navigation -->
   <header class="topbar">
     <div class="brand">
-      <span class="brand-dot"></span>
+      <img src="/quicbeam.svg" alt="QuicBeam" class="brand-logo" />
       <span class="brand-name">QuicBeam</span>
-      <span id="app-version" class="badge badge-muted">v0.1.0</span>
+      <span id="app-version" class="badge badge-muted">v0.2.0</span>
     </div>
     <div id="topbar-actions" class="topbar-actions hidden">
       <button id="btn-show-pairing" class="btn btn-secondary hidden">查看配对码</button>
@@ -320,6 +321,15 @@
         </div>
 
         <div id="tab-logs" class="tab-panel hidden">
+          <div class="log-toolbar">
+            <label for="log-level-select" class="muted">日志等级</label>
+            <select id="log-level-select" class="log-level-select">
+              <option value="debug">DEBUG（全部）</option>
+              <option value="info" selected>INFO（默认）</option>
+              <option value="warn">WARN（警告及以上）</option>
+              <option value="error">ERROR（仅错误）</option>
+            </select>
+          </div>
           <div id="log-list" class="log-list"></div>
         </div>
       </div>

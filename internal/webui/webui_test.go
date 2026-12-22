@@ -199,3 +199,27 @@ func TestEndToEndPairingAndAutoSkipOnSecondLaunch(t *testing.T) {
 		t.Fatalf("marshal UIState: %v", err)
 	}
 }
+
+func TestLogLevelSwitch(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	ctrl, err := NewController(ctx, t.TempDir(), "test")
+	if err != nil {
+		t.Fatalf("NewController: %v", err)
+	}
+	defer ctrl.Close()
+
+	if got := ctrl.State().LogLevel; got != "info" {
+		t.Fatalf("expected default log level info, got %q", got)
+	}
+	if _, err := ctrl.SetLogLevel("debug"); err != nil {
+		t.Fatalf("SetLogLevel debug: %v", err)
+	}
+	if got := ctrl.State().LogLevel; got != "debug" {
+		t.Fatalf("expected log level debug, got %q", got)
+	}
+	if _, err := ctrl.SetLogLevel("invalid"); err == nil {
+		t.Fatal("expected error for invalid log level")
+	}
+}

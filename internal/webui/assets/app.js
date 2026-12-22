@@ -160,6 +160,10 @@
       state.lastPermErrShown = '';
     }
 
+    if (ui.log_level && $('log-level-select')) {
+      $('log-level-select').value = ui.log_level;
+    }
+
     renderForwardsTable(cfg);
     renderLogs();
     if (state.history.length > 0) {
@@ -202,10 +206,19 @@
     }
   }
 
+  const LOG_LEVEL_RANK = { DEBUG: 0, INFO: 1, WARN: 2, ERROR: 3 };
+
+  function logVisible(entry) {
+    const sel = ($('log-level-select') && $('log-level-select').value || 'info').toUpperCase();
+    const minRank = LOG_LEVEL_RANK[sel] ?? 1;
+    const rank = LOG_LEVEL_RANK[(entry.level || 'INFO').toUpperCase()] ?? 1;
+    return rank >= minRank;
+  }
+
   function renderLogs() {
     const list = $('log-list');
     list.innerHTML = '';
-    const slice = state.logs.slice(-150);
+    const slice = state.logs.filter(logVisible).slice(-150);
     slice.forEach((e) => list.appendChild(createLogEl(e)));
     list.scrollTop = list.scrollHeight;
   }
@@ -372,7 +385,7 @@
       state.logs.push(entry);
       if (state.logs.length > 200) state.logs.shift();
       const list = $('log-list');
-      if (list && !$('tab-logs').classList.contains('hidden')) {
+      if (list && !$('tab-logs').classList.contains('hidden') && logVisible(entry)) {
         list.appendChild(createLogEl(entry));
         if (list.children.length > 160) list.removeChild(list.firstChild);
         list.scrollTop = list.scrollHeight;
@@ -693,6 +706,17 @@
         $('tab-logs').classList.toggle('hidden', target !== 'logs');
         if (target === 'logs') renderLogs();
       });
+    });
+
+    $('log-level-select').addEventListener('change', async () => {
+      const level = $('log-level-select').value;
+      try {
+        state.ui = await api('/api/log-level', { method: 'POST', body: JSON.stringify({ level }) });
+        renderLogs();
+        showToast(`日志等级已切换为 ${level.toUpperCase()}`);
+      } catch (err) {
+        showToast(`切换日志等级失败: ${err.message}`, 3500);
+      }
     });
 
     window.addEventListener('resize', drawAllCharts);

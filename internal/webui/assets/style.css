@@ -42,10 +42,10 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
 }
 
 .brand { display: flex; align-items: center; gap: 10px; }
-.brand-dot {
-  width: 10px; height: 10px; border-radius: 50%;
-  background: linear-gradient(135deg, #38bdf8, #34d399);
-  box-shadow: 0 0 12px rgba(56, 189, 248, 0.7);
+.brand-logo {
+  width: 26px; height: 26px; border-radius: 6px;
+  display: block; flex-shrink: 0;
+  filter: drop-shadow(0 0 6px rgba(56, 189, 248, 0.35));
 }
 .brand-name { font-weight: 700; font-size: 1.1rem; letter-spacing: 0.3px; }
 .topbar-actions { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -372,6 +372,18 @@ input:focus, textarea:focus, select:focus {
 .data-table th { color: var(--muted); font-weight: 600; font-size: 0.8rem; }
 .data-table td { font-family: var(--mono); }
 
+.log-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.log-level-select {
+  width: auto !important;
+  min-width: 170px;
+  padding: 6px 10px !important;
+  font-size: 0.84rem !important;
+}
 .log-list {
   max-height: 260px; overflow-y: auto;
   font-family: var(--mono); font-size: 0.8rem;
@@ -379,6 +391,7 @@ input:focus, textarea:focus, select:focus {
 }
 .log-item { padding: 4px 8px; border-radius: 6px; background: rgba(15, 23, 42, 0.5); word-break: break-all; }
 .log-time { color: #64748b; margin-right: 8px; }
+.log-lvl-DEBUG { color: #94a3b8; margin-right: 8px; }
 .log-lvl-INFO { color: var(--primary); margin-right: 8px; }
 .log-lvl-WARN { color: var(--warn); margin-right: 8px; }
 .log-lvl-ERROR { color: var(--danger); margin-right: 8px; }

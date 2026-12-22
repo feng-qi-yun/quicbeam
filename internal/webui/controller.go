@@ -86,6 +86,7 @@ type UIState struct {
 	Executable        string         `json:"executable,omitempty"`
 	DefaultListenAddr string         `json:"default_listen_addr,omitempty"`
 	PublicIPNotice    string         `json:"public_ip_notice,omitempty"`
+	LogLevel          string         `json:"log_level"`
 	Configured        bool           `json:"configured"`
 	Running           bool           `json:"running"`
 	DataDir           string         `json:"data_dir"`
@@ -122,6 +123,7 @@ type Controller struct {
 	dataDir           string
 	defaultListenAddr string
 	logBuf            *LogBuffer
+	logLevel          *slog.LevelVar
 
 	mu             sync.RWMutex
 	cfg            *config.Config
@@ -164,13 +166,16 @@ func NewController(parent context.Context, dataDir, version string) (*Controller
 	}
 
 	ctx, cancel := context.WithCancel(parent)
+	lvl := new(slog.LevelVar)
+	lvl.Set(slog.LevelInfo)
 	c := &Controller{
-		version: version,
-		dataDir: dataDir,
-		history: make([]MetricPoint, 0, maxHistoryPoints),
-		subs:    make(map[chan SSEEvent]struct{}),
-		ctx:     ctx,
-		cancel:  cancel,
+		version:  version,
+		dataDir:  dataDir,
+		logLevel: lvl,
+		history:  make([]MetricPoint, 0, maxHistoryPoints),
+		subs:     make(map[chan SSEEvent]struct{}),
+		ctx:      ctx,
+		cancel:   cancel,
 	}
 	c.logBuf = NewLogBuffer(maxLogEntries, func(e LogEntry) {
 		c.broadcast(SSEEvent{Type: "log", Data: e})
@@ -186,6 +191,24 @@ func NewController(parent context.Context, dataDir, version string) (*Controller
 // LogBuffer returns the in-memory log buffer to attach to slog.
 func (c *Controller) LogBuffer() *LogBuffer {
 	return c.logBuf
+}
+
+// LogLevelVar returns the dynamic slog.LevelVar shared by stderr and the Web UI log buffer.
+func (c *Controller) LogLevelVar() *slog.LevelVar {
+	return c.logLevel
+}
+
+// SetLogLevel dynamically updates the active log level (debug/info/warn/error).
+func (c *Controller) SetLogLevel(level string) (string, error) {
+	parsed, err := ParseLogLevel(level)
+	if err != nil {
+		return "", err
+	}
+	c.logLevel.Set(parsed)
+	canon := FormatLogLevel(parsed)
+	slog.Info("log level updated", "level", canon)
+	c.broadcast(SSEEvent{Type: "state", Data: c.State()})
+	return canon, nil
 }
 
 // Close stops the active tunnel and background sampler.
@@ -234,6 +257,7 @@ func (c *Controller) State() UIState {
 		Executable:        exePath,
 		DefaultListenAddr: defListen,
 		PublicIPNotice:    c.publicIPNotice,
+		LogLevel:          FormatLogLevel(c.logLevel.Level()),
 		Configured:        c.cfg != nil,
 		Running:           c.running,
 		DataDir:           c.dataDir,

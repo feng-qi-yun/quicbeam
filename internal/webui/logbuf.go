@@ -58,19 +58,53 @@ func (b *LogBuffer) Recent() []LogEntry {
 	return out
 }
 
+// ParseLogLevel converts a human-readable level string (debug/info/warn/error) into slog.Level.
+func ParseLogLevel(s string) (slog.Level, error) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "debug":
+		return slog.LevelDebug, nil
+	case "", "info":
+		return slog.LevelInfo, nil
+	case "warn", "warning":
+		return slog.LevelWarn, nil
+	case "error":
+		return slog.LevelError, nil
+	default:
+		return slog.LevelInfo, fmt.Errorf("invalid log level %q (must be debug, info, warn, or error)", s)
+	}
+}
+
+// FormatLogLevel returns the canonical lowercase level name for a slog.Level.
+func FormatLogLevel(l slog.Level) string {
+	switch {
+	case l <= slog.LevelDebug:
+		return "debug"
+	case l < slog.LevelWarn:
+		return "info"
+	case l < slog.LevelError:
+		return "warn"
+	default:
+		return "error"
+	}
+}
+
 // TeeHandler forwards slog records to both a downstream handler and a LogBuffer.
 type TeeHandler struct {
 	next   slog.Handler
 	buf    *LogBuffer
+	level  slog.Leveler
 	attrs  []slog.Attr
 	groups []string
 }
 
-func NewTeeHandler(next slog.Handler, buf *LogBuffer) *TeeHandler {
-	return &TeeHandler{next: next, buf: buf}
+func NewTeeHandler(next slog.Handler, buf *LogBuffer, level slog.Leveler) *TeeHandler {
+	return &TeeHandler{next: next, buf: buf, level: level}
 }
 
 func (h *TeeHandler) Enabled(ctx context.Context, level slog.Level) bool {
+	if h.level != nil {
+		return level >= h.level.Level()
+	}
 	if h.next != nil {
 		return h.next.Enabled(ctx, level)
 	}
@@ -112,7 +146,7 @@ func (h *TeeHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	if h.next != nil {
 		next = h.next.WithAttrs(attrs)
 	}
-	return &TeeHandler{next: next, buf: h.buf, attrs: combined, groups: h.groups}
+	return &TeeHandler{next: next, buf: h.buf, level: h.level, attrs: combined, groups: h.groups}
 }
 
 func (h *TeeHandler) WithGroup(name string) slog.Handler {
@@ -126,5 +160,5 @@ func (h *TeeHandler) WithGroup(name string) slog.Handler {
 	if h.next != nil {
 		next = h.next.WithGroup(name)
 	}
-	return &TeeHandler{next: next, buf: h.buf, attrs: h.attrs, groups: groups}
+	return &TeeHandler{next: next, buf: h.buf, level: h.level, attrs: h.attrs, groups: groups}
 }
