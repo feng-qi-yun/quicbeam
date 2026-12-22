@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test with race detector
+        run: go test -race -count=1 ./...
+
+      - name: Verify cross-platform CGO_ENABLED=0 builds
+        run: |
+          CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -o /tmp/quicbeam-linux-amd64 ./cmd/quicbeam
+          CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -o /tmp/quicbeam-linux-arm64 ./cmd/quicbeam
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o /tmp/quicbeam-windows-amd64.exe ./cmd/quicbeam
+          CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o /tmp/quicbeam-darwin-arm64 ./cmd/quicbeam
