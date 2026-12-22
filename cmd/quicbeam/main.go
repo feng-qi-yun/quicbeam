@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -26,8 +27,8 @@ func main() {
 	if len(os.Args) < 2 {
 		// Zero-argument invocation (e.g. double-clicking quicbeam.exe on Windows)
 		// launches the embedded Web UI and opens the default browser.
-		if err := runUICmd(nil); err != nil {
-			slog.Error("ui failed", "err", err)
+		if err := runRootFlags(nil); err != nil {
+			slog.Error("failed", "err", err)
 			os.Exit(1)
 		}
 		return
@@ -69,6 +70,13 @@ func main() {
 	case "help", "-h", "--help":
 		printUsage()
 	default:
+		if strings.HasPrefix(os.Args[1], "-") {
+			if err := runRootFlags(os.Args[1:]); err != nil {
+				slog.Error("failed", "err", err)
+				os.Exit(1)
+			}
+			return
+		}
 		fmt.Fprintf(os.Stderr, "unknown subcommand: %s\n\n", os.Args[1])
 		printUsage()
 		os.Exit(1)
@@ -77,31 +85,53 @@ func main() {
 
 func runUICmd(args []string) error {
 	fs := flag.NewFlagSet("ui", flag.ExitOnError)
-	listenAddr := fs.String("listen", "127.0.0.1:18443", "loopback HTTP address for the Web UI")
+	listenAddr := fs.String("listen", "", "loopback HTTP address for the Web UI (overrides --ui-port)")
+	uiPort := fs.Int("ui-port", 18443, "local HTTP port for the Web UI")
+	port := fs.Int("port", 0, "default QUIC tunnel listen port for server mode (e.g. 443 or 8443)")
 	dataDir := fs.String("data-dir", "", "directory for saved config and certs (defaults to OS user config dir)")
 	noOpen := fs.Bool("no-open", false, "do not automatically open the browser")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 
+	uiListen := strings.TrimSpace(*listenAddr)
+	if uiListen == "" {
+		uiListen = fmt.Sprintf("127.0.0.1:%d", *uiPort)
+	}
+	defaultTunnelListen := ""
+	if *port > 0 {
+		defaultTunnelListen = fmt.Sprintf(":%d", *port)
+	}
+	return startWebUI(uiListen, *dataDir, defaultTunnelListen, *noOpen)
+}
+
+func startWebUI(listenAddr, dataDir, defaultTunnelListen string, noOpen bool) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	ctrl, err := webui.NewController(ctx, *dataDir, version)
+	ctrl, err := webui.NewController(ctx, dataDir, version)
 	if err != nil {
 		return err
 	}
 	defer ctrl.Close()
 
+	if defaultTunnelListen != "" {
+		ctrl.SetDefaultListenAddr(defaultTunnelListen)
+	}
+
 	slog.SetDefault(slog.New(webui.NewTeeHandler(slog.NewTextHandler(os.Stderr, nil), ctrl.LogBuffer())))
 
-	srv, err := webui.NewServer(ctrl, *listenAddr)
+	srv, err := webui.NewServer(ctrl, listenAddr)
 	if err != nil {
 		return err
 	}
 
 	if ctrl.HasConfig() {
-		if err := ctrl.InitAutoStart(); err != nil {
+		if defaultTunnelListen != "" && ctrl.State().Config != nil && ctrl.State().Config.Role == config.RoleServer {
+			if _, err := ctrl.SwitchServerListenAddr(defaultTunnelListen); err != nil {
+				slog.Warn("apply --port to saved server config failed", "err", err)
+			}
+		} else if err := ctrl.InitAutoStart(); err != nil {
 			slog.Warn("auto-start saved tunnel failed", "err", err)
 		}
 	}
@@ -110,7 +140,7 @@ func runUICmd(args []string) error {
 	fmt.Printf("QuicBeam Web UI listening at %s\n", srv.Addr())
 	fmt.Printf("Open in browser: %s\n", launchURL)
 
-	if !*noOpen {
+	if !noOpen {
 		go func() {
 			time.Sleep(150 * time.Millisecond)
 			if err := webui.OpenBrowser(launchURL); err != nil {
@@ -284,13 +314,27 @@ func printUsage() {
 	fmt.Println(`quicbeam - Anti-DPI QUIC (UDP 443 / RFC 9221 Datagram) P2P tunnel for low-latency streaming
 
 Usage:
-  quicbeam                   Launch embedded Web UI and open browser (default)
+  quicbeam [flags]           Launch embedded Web UI and open browser (default)
+  quicbeam --cli [flags]     Run in CLI mode (interactive wizard or direct flags)
   quicbeam <command> [flags]
 
+Root Flags:
+  --cli                      Run in terminal CLI mode (no Web UI)
+  --port <N>                 QUIC tunnel listen port (e.g. 443 or 8443)
+  --ui-port <N>              Web UI loopback HTTP port (default 18443)
+  --data-dir <dir>           Directory for saved config and certs
+  --no-open                  Do not automatically open browser in Web UI mode
+  --role <server|client>     Direct non-interactive role (with --cli)
+  --pair <qb1://...>         Pairing code for direct --cli --role client
+  --public-addr <host:port>  Public addr for pairing code (with --cli --role server)
+  --remote <host:port>       Remote addr override (with --cli --role client)
+  --sunshine / --ssh         Toggle default forward rules (default true)
+  --reset                    Re-run interactive setup ignoring saved config
+
 Commands:
-  ui        Launch embedded Web UI (-listen 127.0.0.1:18443 -data-dir <dir> -no-open)
-  server    Run tunnel server (listen UDP 443 + optional STUN/signal/hole-punch)
-  client    Run tunnel client (dial peer + optional signal/hole-punch/port-hopping)
+  ui        Launch embedded Web UI (--ui-port 18443 --port 443 --data-dir <dir> --no-open)
+  server    Run tunnel server from JSON config (-config server.json)
+  client    Run tunnel client from JSON config (-config client.json)
   probe     Benchmark sustained UDP 443 QUIC Datagram / Stream throughput
   stun      Discover public IPv4 (STUN) and global IPv6 addresses
   keygen    Generate self-signed TLS 1.3 cert/key, SHA-256 pin, and random PSK

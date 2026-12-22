@@ -6,7 +6,7 @@
 
 ## 1. 项目定位
 
-`quicbeam` 是一个轻量级、跨平台（Linux / Windows）的 **P2P 抗 DPI / 抗 QoS 隧道**，核心场景是**校园网笔记本 ↔ 家庭台式机的 Moonlight/Sunshine 远程串流与 SSH 运维**。
+`quicbeam` 是一个轻量级、跨平台（Linux / Windows）的 **P2P 抗 DPI / 抗 QoS 隧道**，核心场景是**客户端 ↔ 服务端的 Moonlight/Sunshine 远程串流与 SSH 运维**。
 
 详细背景、运营商实测数据与四层架构见 [`docs/architecture.md`](./docs/architecture.md)。
 
@@ -23,8 +23,8 @@
 3. **MTU 与分片意识**：
    - QUIC Datagram 单包载荷上限受路径 MTU（通常 1200~1280 字节）限制；转发层需确保能承载 Moonlight 默认包大小，避免静默丢包，必要时在配置与日志中显式告警 `MaxDatagramSize`。
 4. **Windows / Linux 跨平台兼容**：
-   - 尽量保持纯 Go 实现（`CGO_ENABLED=0`），确保在 Linux 笔记本上执行 `GOOS=windows GOARCH=amd64 go build` 即可直接产出台式机可执行文件。
-   - 任何涉及台式机远程部署的脚本必须注意 Windows PowerShell 5.1 编码（优先纯 ASCII 或 UTF-8 without BOM）与 SSH 会话退出时子进程生命周期问题。
+   - 尽量保持纯 Go 实现（`CGO_ENABLED=0`），确保在 Linux 上执行 `GOOS=windows GOARCH=amd64 go build` 即可直接产出 Windows 可执行文件。
+   - 任何涉及 Windows 端远程部署的脚本必须注意 Windows PowerShell 5.1 编码（优先纯 ASCII 或 UTF-8 without BOM）与 SSH 会话退出时子进程生命周期问题。
 
 ---
 

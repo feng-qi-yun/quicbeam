@@ -60,6 +60,6 @@
 
 ## 三、开发阶段规划
 
-1. **Phase 0：`quicbeam probe`（已完成）** — 实测台式机 ↔ 笔记本 `UDP 443` QUIC Stream 93.4 Mbps、Datagram 60 Mbps 0.00% 丢包。
+1. **Phase 0：`quicbeam probe`（已完成）** — 实测服务端 ↔ 客户端 `UDP 443` QUIC Stream 93.4 Mbps、Datagram 60 Mbps 0.00% 丢包。
 2. **Phase 1：MVP 对称直连隧道（已完成）** — `quicbeam server` / `client` 跑通 SSH + Moonlight 串流与 1408B 不可靠分片。
 3. **Phase 2：双端 NAT 打洞 + 加密信令 + Port Hopping + 安全加固（已完成）** — STUN/IPv6 发现、AES-256-GCM 信令、同 Socket 双向打洞、Make-Before-Break 跳端口、`cert_sha256` 钉扎与 `allowed_targets` 白名单。

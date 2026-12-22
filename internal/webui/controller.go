@@ -82,16 +82,18 @@ type ConfigSummary struct {
 
 // UIState is returned by GET /api/state to hydrate the frontend on load.
 type UIState struct {
-	Version    string         `json:"version"`
-	Executable string         `json:"executable,omitempty"`
-	Configured bool           `json:"configured"`
-	Running    bool           `json:"running"`
-	DataDir    string         `json:"data_dir"`
-	LastError  string         `json:"last_error,omitempty"`
-	Config     *ConfigSummary `json:"config,omitempty"`
-	Presets    []Preset       `json:"presets"`
-	History    []MetricPoint  `json:"history"`
-	Logs       []LogEntry     `json:"logs"`
+	Version           string         `json:"version"`
+	Executable        string         `json:"executable,omitempty"`
+	DefaultListenAddr string         `json:"default_listen_addr,omitempty"`
+	PublicIPNotice    string         `json:"public_ip_notice,omitempty"`
+	Configured        bool           `json:"configured"`
+	Running           bool           `json:"running"`
+	DataDir           string         `json:"data_dir"`
+	LastError         string         `json:"last_error,omitempty"`
+	Config            *ConfigSummary `json:"config,omitempty"`
+	Presets           []Preset       `json:"presets"`
+	History           []MetricPoint  `json:"history"`
+	Logs              []LogEntry     `json:"logs"`
 }
 
 // ServerSetupRequest configures and starts quicbeam as a Server and generates a pairing code.
@@ -116,18 +118,20 @@ type ClientSetupRequest struct {
 // Controller owns the tunnel lifecycle, persisted config, 1 Hz telemetry sampler,
 // and SSE subscriber fanout for the Web UI.
 type Controller struct {
-	version string
-	dataDir string
-	logBuf  *LogBuffer
+	version           string
+	dataDir           string
+	defaultListenAddr string
+	logBuf            *LogBuffer
 
-	mu         sync.RWMutex
-	cfg        *config.Config
-	meta       UIMeta
-	running    bool
-	lastErr    string
-	mgr        *forward.Manager
-	tunnelStop context.CancelFunc
-	tunnelDone chan struct{}
+	mu             sync.RWMutex
+	cfg            *config.Config
+	meta           UIMeta
+	running        bool
+	lastErr        string
+	publicIPNotice string
+	mgr            *forward.Manager
+	tunnelStop     context.CancelFunc
+	tunnelDone     chan struct{}
 
 	history  []MetricPoint
 	prevSnap *forward.StatsSnapshot
@@ -205,6 +209,13 @@ func (c *Controller) InitAutoStart() error {
 	return c.StartTunnel()
 }
 
+// SetDefaultListenAddr overrides the default server listen address (e.g. from --port 8443).
+func (c *Controller) SetDefaultListenAddr(addr string) {
+	c.mu.Lock()
+	c.defaultListenAddr = strings.TrimSpace(addr)
+	c.mu.Unlock()
+}
+
 // State returns the full UI hydration snapshot.
 func (c *Controller) State() UIState {
 	c.mu.RLock()
@@ -213,17 +224,23 @@ func (c *Controller) State() UIState {
 	hist := make([]MetricPoint, len(c.history))
 	copy(hist, c.history)
 
+	defListen := c.defaultListenAddr
+	if defListen == "" {
+		defListen = ":443"
+	}
 	exePath, _ := os.Executable()
 	st := UIState{
-		Version:    c.version,
-		Executable: exePath,
-		Configured: c.cfg != nil,
-		Running:    c.running,
-		DataDir:    c.dataDir,
-		LastError:  c.lastErr,
-		Presets:    BuiltinPresets(),
-		History:    hist,
-		Logs:       c.logBuf.Recent(),
+		Version:           c.version,
+		Executable:        exePath,
+		DefaultListenAddr: defListen,
+		PublicIPNotice:    c.publicIPNotice,
+		Configured:        c.cfg != nil,
+		Running:           c.running,
+		DataDir:           c.dataDir,
+		LastError:         c.lastErr,
+		Presets:           BuiltinPresets(),
+		History:           hist,
+		Logs:              c.logBuf.Recent(),
 	}
 	if c.cfg != nil {
 		st.Config = c.configSummaryLocked()
@@ -354,6 +371,25 @@ func (c *Controller) SetupServer(req ServerSetupRequest) (UIState, error) {
 	}
 
 	publicAddr := strings.TrimSpace(req.PublicAddr)
+	if publicAddr == "" && sigCfg == nil {
+		stunCtx, cancel := context.WithTimeout(c.ctx, 2500*time.Millisecond)
+		ep, stunSrv, err := qsignal.DiscoverEndpoint(stunCtx, "webui-setup", 0, config.DefaultSTUNServers)
+		cancel()
+		if err == nil && ep != nil {
+			_, port, pErr := net.SplitHostPort(listenAddr)
+			if pErr != nil || port == "" {
+				port = "443"
+			}
+			if ep.IPv4 != "" {
+				publicAddr = net.JoinHostPort(ep.IPv4, port)
+				slog.Info("auto-discovered public IPv4 via STUN for pairing code", "addr", publicAddr, "stun_server", stunSrv)
+			} else if len(ep.IPv6) > 0 {
+				publicAddr = net.JoinHostPort(ep.IPv6[0], port)
+				slog.Info("auto-discovered global IPv6 for pairing code", "addr", publicAddr)
+			}
+		}
+	}
+
 	pairingCode, err := EncodePairingCode(PairingPayload{
 		Addr:       publicAddr,
 		PSK:        psk,
@@ -519,8 +555,93 @@ func (c *Controller) StartTunnel() error {
 		c.broadcast(SSEEvent{Type: "state", Data: c.State()})
 	}()
 
+	if cfgCopy.Role == config.RoleServer {
+		go c.checkServerPublicIPChange(tCtx)
+	}
+
 	c.broadcast(SSEEvent{Type: "state", Data: c.State()})
 	return nil
+}
+
+// checkServerPublicIPChange asynchronously probes STUN on server startup.
+// If the public IPv4 changed compared to the previously saved PublicAddr, it
+// updates meta.PublicAddr, regenerates the pairing code, persists ui_meta.json,
+// and notifies the Web UI.
+func (c *Controller) checkServerPublicIPChange(ctx context.Context) {
+	c.mu.RLock()
+	if c.cfg == nil || c.cfg.Role != config.RoleServer {
+		c.mu.RUnlock()
+		return
+	}
+	oldPublic := strings.TrimSpace(c.meta.PublicAddr)
+	listenAddr := c.cfg.ListenAddr
+	c.mu.RUnlock()
+
+	if oldPublic == "" {
+		return
+	}
+	oldHost, oldPort, err := net.SplitHostPort(oldPublic)
+	if err != nil {
+		return
+	}
+	// Only compare when oldHost is a literal IP (skip domain names / loopback test addrs).
+	oldIP := net.ParseIP(oldHost)
+	if oldIP == nil || oldIP.IsLoopback() {
+		return
+	}
+
+	ep, stunSrv, err := c.DiscoverPublicAddr(ctx)
+	if err != nil || ep == nil || ep.IPv4 == "" {
+		return
+	}
+	if ep.IPv4 == oldHost {
+		return
+	}
+
+	port := oldPort
+	if port == "" {
+		if _, p, err := net.SplitHostPort(listenAddr); err == nil && p != "" {
+			port = p
+		} else {
+			port = "443"
+		}
+	}
+	newPublic := net.JoinHostPort(ep.IPv4, port)
+
+	c.mu.Lock()
+	if c.cfg == nil || c.cfg.Role != config.RoleServer {
+		c.mu.Unlock()
+		return
+	}
+	cfg := *c.cfg
+	meta := c.meta
+	meta.PublicAddr = newPublic
+	code, err := EncodePairingCode(PairingPayload{
+		Addr:       newPublic,
+		PSK:        cfg.PSK,
+		CertSHA256: meta.CertSHA256,
+		ServerName: cfg.ServerName,
+		ALPN:       cfg.ALPN,
+		Signal:     cfg.Signal,
+		PresetID:   meta.PresetID,
+		Forwards:   meta.PairForwards,
+	})
+	if err != nil {
+		c.mu.Unlock()
+		return
+	}
+	meta.PairingCode = code
+	c.meta = meta
+	c.publicIPNotice = fmt.Sprintf("检测到公网 IP 已变更（%s → %s，经 %s），配对码已自动更新", oldPublic, newPublic, stunSrv)
+	_ = c.savePersisted(&cfg, meta)
+	c.mu.Unlock()
+
+	slog.Warn("server public IP changed on startup; pairing code refreshed",
+		"old", oldPublic,
+		"new", newPublic,
+		"stun_server", stunSrv,
+	)
+	c.broadcast(SSEEvent{Type: "state", Data: c.State()})
 }
 
 // StopTunnel gracefully stops the currently running tunnel.

@@ -5,13 +5,12 @@
   const state = {
     ui: null,
     selectedRole: 'server',
-    serverPresetId: 'moonlight-ssh',
-    clientPresetId: 'moonlight-ssh',
-    serverRules: [],
-    clientRules: [],
+    serverCustomRules: [],
+    clientCustomRules: [],
     history: [],
     logs: [],
     es: null,
+    lastPermErrShown: '',
   };
 
   const $ = (id) => document.getElementById(id);
@@ -50,30 +49,25 @@
     return list.find((p) => p.id === id) || list[0] || { id: 'custom', forwards: [] };
   }
 
-  // ==================== PRESETS & RULES EDITOR ====================
-  function renderPresetGrid(containerId, activeId, onSelect) {
-    const container = $(containerId);
-    container.innerHTML = '';
-    const presets = (state.ui && state.ui.presets) || [];
-    presets.forEach((p) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `preset-card${p.id === activeId ? ' active' : ''}`;
-      btn.innerHTML = `
-        <div class="preset-title">${escapeHtml(p.name)}</div>
-        <div class="preset-desc">${escapeHtml(p.description)}</div>
-        <div class="preset-count">${p.forwards.length} 条映射规则</div>
-      `;
-      btn.addEventListener('click', () => onSelect(p));
-      container.appendChild(btn);
+  function composeForwards(includeSunshine, includeSSH, customRules) {
+    const out = [];
+    if (includeSSH) {
+      out.push(...cloneRules(findPreset('ssh').forwards));
+    }
+    if (includeSunshine) {
+      out.push(...cloneRules(findPreset('moonlight').forwards));
+    }
+    (customRules || []).forEach((r) => {
+      if (r.listen && r.target) out.push(r);
     });
+    return out;
   }
 
   function renderRulesEditor(containerId, rules, onChange) {
     const container = $(containerId);
     container.innerHTML = '';
     if (!rules.length) {
-      container.innerHTML = '<div class="muted">暂无转发规则，点击右上角「+ 添加规则」添加。</div>';
+      container.innerHTML = '<div class="muted">暂无额外自定义规则（上方勾选的 Sunshine / SSH 规则会自动包含）。</div>';
       return;
     }
     rules.forEach((rule, idx) => {
@@ -85,8 +79,8 @@
           <option value="tcp" ${rule.proto === 'tcp' ? 'selected' : ''}>TCP</option>
           <option value="udp" ${rule.proto === 'udp' ? 'selected' : ''}>UDP</option>
         </select>
-        <input type="text" data-k="listen" placeholder="127.0.0.1:2222" value="${escapeAttr(rule.listen)}" />
-        <input type="text" data-k="target" placeholder="127.0.0.1:22" value="${escapeAttr(rule.target)}" />
+        <input type="text" data-k="listen" placeholder="127.0.0.1:8080" value="${escapeAttr(rule.listen)}" />
+        <input type="text" data-k="target" placeholder="127.0.0.1:8080" value="${escapeAttr(rule.target)}" />
         <button type="button" class="btn btn-ghost btn-sm">删除</button>
       `;
       row.querySelectorAll('input, select').forEach((inp) => {
@@ -112,36 +106,23 @@
     $('panel-client').classList.toggle('hidden', role !== 'client');
   }
 
-  function selectServerPreset(p) {
-    state.serverPresetId = p.id;
-    state.serverRules = cloneRules(p.forwards);
-    renderPresetGrid('server-presets', state.serverPresetId, selectServerPreset);
-    renderRulesEditor('srv-rules-editor', state.serverRules, () => {});
-  }
-
-  function selectClientPreset(p) {
-    state.clientPresetId = p.id;
-    state.clientRules = cloneRules(p.forwards);
-    renderPresetGrid('client-presets', state.clientPresetId, selectClientPreset);
-    renderRulesEditor('cli-rules-editor', state.clientRules, () => {});
-  }
-
   // ==================== VIEWS ====================
   function renderView() {
     const ui = state.ui;
     if (!ui) return;
 
-    $('app-version').textContent = `v${ui.version || '0.1.0'}`;
+    $('app-version').textContent = `v${ui.version || '0.2.0'}`;
 
     if (!ui.configured) {
       $('view-setup').classList.remove('hidden');
       $('view-dashboard').classList.add('hidden');
       $('topbar-actions').classList.add('hidden');
 
-      renderPresetGrid('server-presets', state.serverPresetId, selectServerPreset);
-      renderPresetGrid('client-presets', state.clientPresetId, selectClientPreset);
-      renderRulesEditor('srv-rules-editor', state.serverRules, () => {});
-      renderRulesEditor('cli-rules-editor', state.clientRules, () => {});
+      if (ui.default_listen_addr && !$('srv-listen-addr').dataset.edited) {
+        $('srv-listen-addr').value = ui.default_listen_addr;
+      }
+      renderRulesEditor('srv-rules-editor', state.serverCustomRules, () => {});
+      renderRulesEditor('cli-rules-editor', state.clientCustomRules, () => {});
       return;
     }
 
@@ -161,6 +142,13 @@
     } else {
       toggleBtn.textContent = '启动隧道';
       toggleBtn.className = 'btn btn-primary';
+    }
+
+    if (ui.public_ip_notice && isServer) {
+      $('dash-ip-notice-text').textContent = ui.public_ip_notice;
+      $('dash-ip-notice').classList.remove('hidden');
+    } else {
+      $('dash-ip-notice').classList.add('hidden');
     }
 
     if (ui.last_error) {
@@ -413,40 +401,33 @@
   }
 
   // ==================== SETUP ACTIONS ====================
-  async function submitServerSetup(useDefault) {
-    const btns = [$('btn-server-quick'), $('btn-server-submit')];
-    btns.forEach((b) => { b.disabled = true; });
+  async function submitServerSetup() {
+    const btn = $('btn-server-submit');
+    btn.disabled = true;
     try {
-      setSetupProgress('srv', 25, '正在生成 TLS 1.3 自签证书与随机 PSK...');
-      let body;
-      if (useDefault) {
-        const def = findPreset('moonlight-ssh');
-        body = {
-          listen_addr: ':443',
-          public_addr: $('srv-public-addr').value.trim(),
-          server_name: 'www.cloudflare.com',
-          preset_id: def.id,
-          forwards: def.forwards,
-          allowed_targets: ['127.0.0.1'],
-        };
-      } else {
-        const sigUrl = $('srv-signal-url').value.trim();
-        body = {
-          listen_addr: $('srv-listen-addr').value.trim() || ':443',
-          public_addr: $('srv-public-addr').value.trim(),
-          server_name: $('srv-sni').value.trim() || 'www.cloudflare.com',
-          preset_id: state.serverPresetId,
-          forwards: state.serverRules,
-          allowed_targets: ['127.0.0.1'],
-          signal: sigUrl ? {
-            url: sigUrl,
-            room: $('srv-signal-room').value.trim() || 'quicbeam-room',
-            token: $('srv-signal-token').value.trim(),
-            hole_punch: $('srv-hole-punch').checked,
-            prefer_ipv6: $('srv-prefer-ipv6').checked,
-          } : null,
-        };
-      }
+      const defListen = (state.ui && state.ui.default_listen_addr) || ':443';
+      const pubAddr = $('srv-public-addr').value.trim();
+      setSetupProgress('srv', 25, pubAddr ? '正在生成 TLS 1.3 自签证书与随机 PSK...' : '正在自动探测 STUN 公网地址并生成 TLS 1.3 证书...');
+      const incSun = $('srv-chk-sunshine').checked;
+      const incSSH = $('srv-chk-ssh').checked;
+      const forwards = composeForwards(incSun, incSSH, state.serverCustomRules);
+      const presetId = (incSun && incSSH) ? 'moonlight-ssh' : incSun ? 'moonlight' : incSSH ? 'ssh' : 'custom';
+      const sigUrl = $('srv-signal-url').value.trim();
+      const body = {
+        listen_addr: $('srv-listen-addr').value.trim() || defListen,
+        public_addr: pubAddr,
+        server_name: $('srv-sni').value.trim() || 'www.cloudflare.com',
+        preset_id: presetId,
+        forwards,
+        allowed_targets: ['127.0.0.1'],
+        signal: sigUrl ? {
+          url: sigUrl,
+          room: $('srv-signal-room').value.trim() || 'quicbeam-room',
+          token: $('srv-signal-token').value.trim(),
+          hole_punch: $('srv-hole-punch').checked,
+          prefer_ipv6: $('srv-prefer-ipv6').checked,
+        } : null,
+      };
       setSetupProgress('srv', 65, '正在保存配置、生成配对码并启动 QUIC 服务端...');
       state.ui = await api('/api/setup/server', { method: 'POST', body: JSON.stringify(body) });
       setSetupProgress('srv', 100, '服务端已就绪');
@@ -459,27 +440,31 @@
     } catch (err) {
       showToast(`启动失败: ${err.message}`, 4000);
     } finally {
-      btns.forEach((b) => { b.disabled = false; });
+      btn.disabled = false;
       setSetupProgress('srv', null, '');
     }
   }
 
-  async function submitClientSetup(useDefault) {
+  async function submitClientSetup() {
     const code = $('cli-pairing-code').value.trim();
     if (!code) {
       showToast('请先粘贴服务端生成的配对码 (qb1://...)', 3500);
       $('cli-pairing-code').focus();
       return;
     }
-    const btns = [$('btn-client-quick'), $('btn-client-submit')];
-    btns.forEach((b) => { b.disabled = true; });
+    const btn = $('btn-client-submit');
+    btn.disabled = true;
     try {
       setSetupProgress('cli', 35, '正在校验配对码与证书指纹...');
+      const incSun = $('cli-chk-sunshine').checked;
+      const incSSH = $('cli-chk-ssh').checked;
+      const forwards = composeForwards(incSun, incSSH, state.clientCustomRules);
+      const presetId = (incSun && incSSH) ? 'moonlight-ssh' : incSun ? 'moonlight' : incSSH ? 'ssh' : 'custom';
       const body = {
         pairing_code: code,
         remote_addr: $('cli-remote-addr').value.trim(),
-        preset_id: useDefault ? '' : state.clientPresetId,
-        forwards: useDefault ? [] : state.clientRules,
+        preset_id: presetId,
+        forwards,
       };
       setSetupProgress('cli', 75, '正在绑定本地转发端口并启动 QUIC 客户端...');
       state.ui = await api('/api/setup/client', { method: 'POST', body: JSON.stringify(body) });
@@ -490,7 +475,7 @@
     } catch (err) {
       showToast(`连接配置失败: ${err.message}`, 4000);
     } finally {
-      btns.forEach((b) => { b.disabled = false; });
+      btn.disabled = false;
       setSetupProgress('cli', null, '');
     }
   }
@@ -506,14 +491,17 @@
     try {
       const p = await api('/api/pairing/decode', { method: 'POST', body: JSON.stringify({ code }) });
       if (p.addr) $('cli-remote-addr').value = p.addr;
-      if (p.preset) state.clientPresetId = p.preset;
-      if (p.forwards && p.forwards.length) {
-        state.clientRules = cloneRules(p.forwards);
-      }
-      renderPresetGrid('client-presets', state.clientPresetId, selectClientPreset);
-      renderRulesEditor('cli-rules-editor', state.clientRules, () => {});
+      const fwds = p.forwards || [];
+      const hasSun = fwds.some((f) => (f.name || '').startsWith('sunshine-'));
+      const hasSSH = fwds.some((f) => f.name === 'ssh');
+      $('cli-chk-sunshine').checked = hasSun || (!fwds.length && p.preset !== 'ssh');
+      $('cli-chk-ssh').checked = hasSSH || (!fwds.length && p.preset !== 'moonlight');
+      state.clientCustomRules = cloneRules(
+        fwds.filter((f) => f.name !== 'ssh' && !(f.name || '').startsWith('sunshine-'))
+      );
+      renderRulesEditor('cli-rules-editor', state.clientCustomRules, () => {});
       const pinShort = p.cert_sha256 ? `${p.cert_sha256.slice(0, 12)}...` : '默认';
-      hint.textContent = `✓ 配对码有效 · 证书指纹 ${pinShort} · 包含 ${(p.forwards || []).length} 条转发规则`;
+      hint.textContent = `✓ 配对码有效 · 证书指纹 ${pinShort} · 包含 ${fwds.length} 条转发规则`;
       hint.className = 'hint ok';
     } catch (err) {
       hint.textContent = `✗ ${err.message}`;
@@ -571,10 +559,8 @@
     $('card-role-server').addEventListener('click', () => switchRole('server'));
     $('card-role-client').addEventListener('click', () => switchRole('client'));
 
-    $('btn-server-quick').addEventListener('click', () => submitServerSetup(true));
-    $('btn-server-submit').addEventListener('click', () => submitServerSetup(false));
-    $('btn-client-quick').addEventListener('click', () => submitClientSetup(true));
-    $('btn-client-submit').addEventListener('click', () => submitClientSetup(false));
+    $('btn-server-submit').addEventListener('click', submitServerSetup);
+    $('btn-client-submit').addEventListener('click', submitClientSetup);
     $('cli-pairing-code').addEventListener('input', decodeClientCode);
 
     $('btn-stun').addEventListener('click', async () => {
@@ -604,15 +590,17 @@
       }
     });
 
+    $('srv-listen-addr').addEventListener('input', () => {
+      $('srv-listen-addr').dataset.edited = '1';
+    });
+
     $('btn-srv-add-rule').addEventListener('click', () => {
-      state.serverPresetId = 'custom';
-      state.serverRules.push({ name: 'custom', proto: 'tcp', listen: '127.0.0.1:8080', target: '127.0.0.1:8080' });
-      renderRulesEditor('srv-rules-editor', state.serverRules, () => {});
+      state.serverCustomRules.push({ name: 'custom', proto: 'tcp', listen: '127.0.0.1:8080', target: '127.0.0.1:8080' });
+      renderRulesEditor('srv-rules-editor', state.serverCustomRules, () => {});
     });
     $('btn-cli-add-rule').addEventListener('click', () => {
-      state.clientPresetId = 'custom';
-      state.clientRules.push({ name: 'custom', proto: 'tcp', listen: '127.0.0.1:8080', target: '127.0.0.1:8080' });
-      renderRulesEditor('cli-rules-editor', state.clientRules, () => {});
+      state.clientCustomRules.push({ name: 'custom', proto: 'tcp', listen: '127.0.0.1:8080', target: '127.0.0.1:8080' });
+      renderRulesEditor('cli-rules-editor', state.clientCustomRules, () => {});
     });
 
     $('btn-toggle-tunnel').addEventListener('click', async () => {
@@ -642,11 +630,14 @@
       renderView();
     });
 
-    $('btn-show-pairing').addEventListener('click', () => {
+    const openCurrentPairing = () => {
       if (state.ui && state.ui.config && state.ui.config.pairing_code) {
         openPairingModal(state.ui.config.pairing_code);
       }
-    });
+    };
+    $('btn-show-pairing').addEventListener('click', openCurrentPairing);
+    $('btn-ip-notice-pairing').addEventListener('click', openCurrentPairing);
+
     $('btn-close-modal').addEventListener('click', () => $('modal-pairing').classList.add('hidden'));
     $('modal-pairing').querySelector('.modal-backdrop').addEventListener('click', () => $('modal-pairing').classList.add('hidden'));
     $('btn-copy-pairing').addEventListener('click', async () => {
@@ -707,11 +698,6 @@
     window.addEventListener('resize', drawAllCharts);
 
     state.ui = await api('/api/state');
-    const def = findPreset('moonlight-ssh');
-    state.serverPresetId = def.id;
-    state.clientPresetId = def.id;
-    state.serverRules = cloneRules(def.forwards);
-    state.clientRules = cloneRules(def.forwards);
     state.history = state.ui.history || [];
     state.logs = state.ui.logs || [];
 

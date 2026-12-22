@@ -176,8 +176,55 @@ input:focus, textarea:focus, select:focus {
 .advanced-box summary {
   cursor: pointer;
   color: var(--muted);
-  font-size: 0.9rem;
+  font-size: 0.92rem;
   user-select: none;
+}
+.manual-summary {
+  color: var(--text) !important;
+  font-weight: 500;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.manual-summary::-webkit-details-marker { display: none; }
+.manual-summary::after {
+  content: "▾";
+  font-size: 1rem;
+  color: var(--muted);
+  transition: transform 0.15s ease;
+}
+.advanced-box[open] > .manual-summary::after { transform: rotate(180deg); }
+
+.rule-toggles { display: flex; flex-direction: column; gap: 10px; }
+.toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.toggle-row:hover { border-color: #475569; }
+.toggle-row input[type="checkbox"] {
+  width: 18px; height: 18px; accent-color: var(--primary); cursor: pointer; flex-shrink: 0;
+}
+.toggle-info { display: flex; flex-direction: column; gap: 2px; }
+.toggle-title { font-weight: 600; font-size: 0.94rem; color: var(--text); }
+.toggle-desc { font-size: 0.82rem; color: var(--muted); }
+
+.alert-warn {
+  background: rgba(251, 191, 36, 0.12);
+  border: 1px solid rgba(251, 191, 36, 0.4);
+  color: #fde68a;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 .advanced-body { margin-top: 14px; display: flex; flex-direction: column; gap: 14px; }
 
@@ -357,7 +404,20 @@ input:focus, textarea:focus, select:focus {
   flex-direction: column;
   gap: 8px;
 }
-.perm-option-title { font-weight: 600; font-size: 0.94rem; color: var(--text); }
+.perm-option-primary {
+  border-color: rgba(56, 189, 248, 0.55);
+  background: rgba(56, 189, 248, 0.06);
+}
+.perm-option-secondary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 4px 2px 0;
+  opacity: 0.78;
+}
+.perm-option-title { font-weight: 600; font-size: 0.96rem; color: var(--text); }
 
 .toast {
   position: fixed; bottom: 22px; right: 22px; z-index: 60;
